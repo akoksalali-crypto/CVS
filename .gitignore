@@ -1,0 +1,24 @@
+# Python / Backend
+**/venv/
+**/.venv/
+**/__pycache__/
+*.py[cod]
+*.db
+*.db-wal
+*.db-shm
+*.sqlite*
+.env
+
+# Flutter / Dart / Windows build outputs
+**/build/
+**/.dart_tool/
+**/.flutter-plugins*
+**/windows/flutter/ephemeral/
+**/coverage/
+
+# IDE & OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
+*.log
