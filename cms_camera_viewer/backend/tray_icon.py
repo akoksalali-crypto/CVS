@@ -25,9 +25,12 @@ CMD_RESTART = 1006
 CMD_STOP = 1007
 
 
-def find_tray_icon_file() -> Path | None:
-    """Find the existing Windows app icon (.ico) in the Flutter runner resources."""
+def find_tray_icon_file(sleep: bool = False) -> Path | None:
+    """Locate the bespoke CMS tray icon (.ico) for active or sleep state."""
+    primary_name = "cms_tray_sleep.ico" if sleep else "cms_tray_active.ico"
     candidates = [
+        server_control.BASE_DIR / primary_name,
+        server_control.BASE_DIR / "cms_tray_active.ico",
         server_control.PROJECT_ROOT
         / "frontend"
         / "windows"
@@ -74,6 +77,7 @@ if sys.platform.startswith("win"):
     WM_RBUTTONUP = 0x0205
     WM_USER = 0x0400
     WM_TRAYICON = WM_USER + 20
+    WM_TRAY_REFRESH = WM_USER + 21
 
     NIM_ADD = 0x00000000
     NIM_MODIFY = 0x00000001
@@ -310,10 +314,11 @@ def format_tray_tooltip(status: dict[str, Any]) -> str:
     port = status.get("port", server_control.DEFAULT_PORT)
     devs = status.get("device_count")
     chs = status.get("channel_count")
+    state_label = "Uyku Modu" if status.get("sleep_mode") else "Çalışıyor"
     if devs is not None and chs is not None:
-        tip = f"CMS Camera Viewer — Çalışıyor (Port {port} | {devs} Cihaz / {chs} Kanal)"
+        tip = f"CMS Camera Viewer — {state_label} (Port {port} | {devs} Cihaz / {chs} Kanal)"
     else:
-        tip = f"CMS Camera Viewer — Çalışıyor (Port {port})"
+        tip = f"CMS Camera Viewer — {state_label} (Port {port})"
     return tip[:127]
 
 
@@ -330,9 +335,18 @@ def _atexit_cleanup() -> None:
 atexit.register(_atexit_cleanup)
 
 
+def set_tray_sleep_mode(sleep: bool) -> bool:
+    """Switch the active tray icon between active (green) and sleep (amber)."""
+    inst = _active_tray_instance
+    if inst is None or not inst.is_running:
+        return False
+    return inst.set_sleep_mode(sleep)
+
+
 def notify_hidden_to_tray() -> bool:
-    """Display a one-time balloon notice when the CMS window hides to tray."""
+    """Switch tray icon to sleep mode and display a one-time hide balloon notice."""
     global _hidden_balloon_shown
+    set_tray_sleep_mode(True)
     if _hidden_balloon_shown:
         return False
     inst = _active_tray_instance
@@ -361,8 +375,11 @@ class ServerTrayIcon:
         self._ready = threading.Event()
         self._stop_requested = threading.Event()
         self._hwnd: int = 0
-        self._hicon: int = 0
-        self._owns_hicon: bool = False
+        self._hicon_active: int = 0
+        self._owns_hicon_active: bool = False
+        self._hicon_sleep: int = 0
+        self._owns_hicon_sleep: bool = False
+        self._sleep_mode: bool = False
         self._wm_taskbar_created: int = 0
         self._class_name = f"CMSTrayWindow_{os.getpid()}_{id(self)}"
         self._wndproc_ref = None
@@ -376,12 +393,29 @@ class ServerTrayIcon:
             self._running and self._thread is not None and self._thread.is_alive()
         )
 
+    def _current_hicon(self) -> int:
+        if self._sleep_mode and self._hicon_sleep:
+            return self._hicon_sleep
+        return self._hicon_active
+
+    def set_sleep_mode(self, sleep: bool) -> bool:
+        """Update sleep state and immediately refresh the tray icon & tooltip."""
+        self._sleep_mode = bool(sleep)
+        if sys.platform.startswith("win") and self._hwnd and self._running:
+            try:
+                user32.PostMessageW(self._hwnd, WM_TRAY_REFRESH, 0, 0)
+                return True
+            except Exception:  # noqa: BLE001
+                return False
+        return False
+
     def _snapshot_status(self) -> dict[str, Any]:
         info: dict[str, Any] = {
             "port": self._port,
             "version": server_control.APP_VERSION,
             "device_count": None,
             "channel_count": None,
+            "sleep_mode": self._sleep_mode,
         }
         if self._status_provider is not None:
             try:
@@ -417,7 +451,7 @@ class ServerTrayIcon:
 
         nid = self._make_nid(base_flags, with_guid=self._use_guid)
         nid.uCallbackMessage = WM_TRAYICON
-        nid.hIcon = self._hicon
+        nid.hIcon = self._current_hicon()
         nid.szTip = tip
         ok = bool(
             shell32.Shell_NotifyIconW(
@@ -428,7 +462,7 @@ class ServerTrayIcon:
             self._use_guid = False
             nid_fallback = self._make_nid(base_flags, with_guid=False)
             nid_fallback.uCallbackMessage = WM_TRAYICON
-            nid_fallback.hIcon = self._hicon
+            nid_fallback.hIcon = self._current_hicon()
             nid_fallback.szTip = tip
             ok = bool(
                 shell32.Shell_NotifyIconW(
@@ -526,10 +560,11 @@ class ServerTrayIcon:
             ver = st.get("version", server_control.APP_VERSION)
             devs = st.get("device_count")
             chs = st.get("channel_count")
+            state_label = "Uyku Modu (Tepside)" if st.get("sleep_mode") else "Çalışıyor"
             if devs is not None and chs is not None:
-                status_line = f"Durum: Çalışıyor • {devs} Cihaz / {chs} Kanal"
+                status_line = f"Durum: {state_label} • {devs} Cihaz / {chs} Kanal"
             else:
-                status_line = "Durum: Çalışıyor"
+                status_line = f"Durum: {state_label}"
 
             autostart_flags = MF_STRING | (
                 MF_CHECKED if server_control.get_autostart_enabled() else 0
@@ -595,8 +630,8 @@ class ServerTrayIcon:
         finally:
             user32.DestroyMenu(hmenu)
 
-    def _load_icon(self) -> tuple[int, bool]:
-        icon_path = find_tray_icon_file()
+    def _load_icon(self, sleep: bool = False) -> tuple[int, bool]:
+        icon_path = find_tray_icon_file(sleep=sleep)
         if icon_path is not None:
             hicon = user32.LoadImageW(
                 None,
@@ -628,6 +663,9 @@ class ServerTrayIcon:
                 if event == WM_LBUTTONDBLCLK:
                     server_control.show_or_launch_desktop_app()
                     return 0
+            elif msg == WM_TRAY_REFRESH:
+                self._add_or_modify_icon(modify=True)
+                return 0
             elif msg == WM_TIMER:
                 self._add_or_modify_icon(modify=True)
                 return 0
@@ -678,7 +716,8 @@ class ServerTrayIcon:
                 return
 
             self._hwnd = int(hwnd)
-            self._hicon, self._owns_hicon = self._load_icon()
+            self._hicon_active, self._owns_hicon_active = self._load_icon(sleep=False)
+            self._hicon_sleep, self._owns_hicon_sleep = self._load_icon(sleep=True)
             added = self._add_or_modify_icon(modify=False)
             if not added:
                 log.warning("Windows sistem tepsisi ikonu eklenemedi.")
@@ -707,12 +746,19 @@ class ServerTrayIcon:
             self._delete_icon()
             if _active_tray_instance is self:
                 _active_tray_instance = None
-            if self._owns_hicon and self._hicon:
-                try:
-                    user32.DestroyIcon(self._hicon)
-                except Exception:  # noqa: BLE001
-                    pass
-            self._hicon = 0
+            for owns, handle in (
+                (self._owns_hicon_active, self._hicon_active),
+                (self._owns_hicon_sleep, self._hicon_sleep),
+            ):
+                if owns and handle:
+                    try:
+                        user32.DestroyIcon(handle)
+                    except Exception:  # noqa: BLE001
+                        pass
+            self._hicon_active = 0
+            self._hicon_sleep = 0
+            self._owns_hicon_active = False
+            self._owns_hicon_sleep = False
             self._hwnd = 0
             try:
                 user32.UnregisterClassW(self._class_name, hinst)

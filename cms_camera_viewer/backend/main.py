@@ -377,10 +377,19 @@ async def ptz_stop(req: PtzStopRequest) -> dict[str, Any]:
 
 @app.post("/api/tray/notify-hidden")
 def tray_notify_hidden() -> dict[str, bool]:
-    """Show a one-time Windows tray balloon when the desktop window hides to tray."""
+    """Switch tray icon to sleep mode and show a one-time hide balloon."""
     import tray_icon
 
     return {"notified": tray_icon.notify_hidden_to_tray()}
+
+
+@app.post("/api/tray/notify-restored")
+def tray_notify_restored() -> dict[str, bool]:
+    """Switch tray icon back to active (green) mode when window is restored."""
+    import tray_icon
+
+    updated = tray_icon.set_tray_sleep_mode(False)
+    return {"sleep_mode": False, "updated": updated}
 
 
 @app.post("/api/server/shutdown")

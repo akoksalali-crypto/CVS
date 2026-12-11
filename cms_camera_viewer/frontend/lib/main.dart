@@ -56,6 +56,7 @@ class _CmsCameraViewerAppState extends ConsumerState<CmsCameraViewerApp> {
   void _handleRestoredFromTray() {
     if (!mounted) return;
     ref.read(windowHiddenToTrayProvider.notifier).state = false;
+    ref.read(apiClientProvider).notifyRestoredFromTray();
   }
 
   @override
