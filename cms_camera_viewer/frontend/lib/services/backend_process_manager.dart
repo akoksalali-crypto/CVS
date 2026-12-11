@@ -1,19 +1,15 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
-/// Manages the lifecycle of the local Python FastAPI discovery & ONVIF microservice.
+/// Manages connection to the local tray-hosted Python FastAPI microservice.
 class BackendProcessManager {
   final int port;
   final String host;
 
-  Process? _process;
-  bool _ownsProcess = false;
   bool _isReady = false;
   String? _lastError;
-  final List<String> _recentLogs = [];
 
   BackendProcessManager({
     this.host = '127.0.0.1',
@@ -22,16 +18,13 @@ class BackendProcessManager {
 
   String get baseUrl => 'http://$host:$port';
   bool get isReady => _isReady;
-  bool get ownsProcess => _ownsProcess;
   String? get lastError => _lastError;
-  List<String> get recentLogs => List.unmodifiable(_recentLogs);
 
-  /// Check if the backend is already alive; if not, spawn it and wait until healthy.
+  /// Check if the tray backend is already alive; if not, spawn it detached via pythonw.
   Future<bool> ensureStarted() async {
     _lastError = null;
     if (await checkHealth()) {
       _isReady = true;
-      _ownsProcess = false;
       return true;
     }
 
@@ -43,29 +36,19 @@ class BackendProcessManager {
       return false;
     }
 
-    final pythonExe = _findPythonExecutable(backendDir);
+    final pythonExe = _findPythonGuiExecutable(backendDir);
     try {
-      _process = await Process.start(
+      await Process.start(
         pythonExe,
-        ['-m', 'uvicorn', 'main:app', '--host', host, '--port', '$port'],
+        ['main.py', '--quiet-dup', '--port', '$port'],
         workingDirectory: backendDir,
         environment: {
           ...Platform.environment,
           'CMS_BACKEND_PORT': '$port',
           'PYTHONUNBUFFERED': '1',
         },
-        mode: ProcessStartMode.normal,
+        mode: ProcessStartMode.detached,
       );
-      _ownsProcess = true;
-
-      _process!.stdout
-          .transform(utf8.decoder)
-          .transform(const LineSplitter())
-          .listen(_appendLog);
-      _process!.stderr
-          .transform(utf8.decoder)
-          .transform(const LineSplitter())
-          .listen(_appendLog);
 
       final deadline = DateTime.now().add(const Duration(seconds: 15));
       while (DateTime.now().isBefore(deadline)) {
@@ -76,8 +59,7 @@ class BackendProcessManager {
         await Future<void>.delayed(const Duration(milliseconds: 350));
       }
 
-      _lastError =
-          'Yerel servis başlatıldı ancak yanıt vermedi (${_recentLogs.isNotEmpty ? _recentLogs.last : "zaman aşımı"}).';
+      _lastError = 'Yerel servis başlatıldı ancak yanıt vermedi (zaman aşımı).';
       _isReady = false;
       return false;
     } catch (e) {
@@ -96,14 +78,6 @@ class BackendProcessManager {
       return resp.statusCode == 200;
     } catch (_) {
       return false;
-    }
-  }
-
-  void _appendLog(String line) {
-    if (line.trim().isEmpty) return;
-    _recentLogs.add(line);
-    if (_recentLogs.length > 40) {
-      _recentLogs.removeAt(0);
     }
   }
 
@@ -145,11 +119,20 @@ class BackendProcessManager {
     return null;
   }
 
-  String _findPythonExecutable(String backendDir) {
+  String _findPythonGuiExecutable(String backendDir) {
     final sep = Platform.pathSeparator;
-    final venvPython = File('$backendDir${sep}venv${sep}Scripts${sep}python.exe');
-    if (venvPython.existsSync()) {
-      return venvPython.path;
+    if (Platform.isWindows) {
+      final venvPythonW =
+          File('$backendDir${sep}venv${sep}Scripts${sep}pythonw.exe');
+      if (venvPythonW.existsSync()) {
+        return venvPythonW.path;
+      }
+      final venvPython =
+          File('$backendDir${sep}venv${sep}Scripts${sep}python.exe');
+      if (venvPython.existsSync()) {
+        return venvPython.path;
+      }
+      return 'pythonw';
     }
     final unixVenv = File('$backendDir${sep}venv${sep}bin${sep}python');
     if (unixVenv.existsSync()) {
@@ -158,23 +141,6 @@ class BackendProcessManager {
     return 'python';
   }
 
-  /// Terminate the managed Python backend process tree cleanly on app exit.
-  Future<void> dispose() async {
-    final proc = _process;
-    _process = null;
-    if (!_ownsProcess || proc == null) {
-      return;
-    }
-    _ownsProcess = false;
-    final pid = proc.pid;
-    try {
-      proc.kill(ProcessSignal.sigterm);
-    } catch (_) {}
-
-    if (Platform.isWindows) {
-      try {
-        await Process.run('taskkill', ['/PID', '$pid', '/T', '/F']);
-      } catch (_) {}
-    }
-  }
+  /// Detached tray backend owns its own lifecycle; window hide/exit keeps tray alive.
+  Future<void> dispose() async {}
 }

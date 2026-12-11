@@ -57,6 +57,7 @@ Her teknik analiz sonrasında kullanıcıya aşağıdaki başlıklarla brifing s
 ## 4. Proje Mimari ve Kalite Kuralları (`cms_camera_viewer`)
 
 - **Yerel Öncelikli (Local-First) İlke:** Harici bulut sunucusu veya üçüncü parti bulut servisi kesinlikle kullanılmaz. Tüm keşif, veritabanı (`cms_data.db`) ve video çözümleme yerel bilgisayarda (`127.0.0.1:8765` FastAPI + Flutter Windows masaüstü istemcisi) çalışır.
+- **Windows Sistem Tepsisi (Tray) ve Uyku Modu:** Backend (`server_control.py` + `tray_icon.py`) konsolsuz `pythonw.exe` ve Win32 Named Mutex tek-örnek kilidiyle sistem tepsisinde çalışır; pencere kapatıldığında kapanmak yerine tepsiye gizlenir (`WM_CLOSE -> SW_HIDE`), gizliyken `libmpv` akışları uyku moduna alınır (`windowHiddenToTrayProvider`) ve tam çıkış tepsi menüsünden yapılır.
 - **Donanım Hızlandırma ve Çift Akış (Dual-Stream):**
   - Video oynatıcı motoru olarak yalnızca `media_kit` / `media_kit_video` (`libmpv`) kullanılır; `hwdec=auto-safe` ve düşük gecikme parametreleri (`profile=low-latency`, `untimed=yes`, `cache=no`, `framedrop=vo`) korunur.
   - Çoklu matris görünümlerinde (`2x2`–`8x8`) otomatik **Sub Stream**, `1x1` tam odak modunda otomatik **Main Stream** kullanılır.

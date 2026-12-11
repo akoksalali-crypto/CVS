@@ -1,10 +1,11 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/grid_layout.dart';
 import '../providers/cms_providers.dart';
+import '../services/window_tray_bridge.dart';
 import '../widgets/ptz_control_panel.dart';
 import '../widgets/sidebar_device_tree.dart';
 import '../widgets/video_grid_view.dart';
@@ -218,6 +219,17 @@ class _MainCmsScreenState extends ConsumerState<MainCmsScreen> {
                       color: showPtz
                           ? const Color(0xFF3B82F6)
                           : const Color(0xFF9CA3AF),
+                    ),
+                  ),
+                ),
+                Tooltip(
+                  message: 'Tepsiye Küçült (Arka Planda Çalıştır)',
+                  child: IconButton(
+                    onPressed: () => WindowTrayBridge().hideToTray(),
+                    icon: const Icon(
+                      Icons.vertical_align_bottom,
+                      size: 19,
+                      color: Color(0xFF9CA3AF),
                     ),
                   ),
                 ),

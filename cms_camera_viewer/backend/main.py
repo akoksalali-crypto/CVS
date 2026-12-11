@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import argparse
 import os
+import sys
 from contextlib import asynccontextmanager
 from typing import Any, Literal, Optional
 
@@ -14,6 +16,7 @@ from pydantic import BaseModel, Field
 import database
 import discovery
 import onvif_manager
+import server_control
 
 
 @asynccontextmanager
@@ -372,6 +375,119 @@ async def ptz_stop(req: PtzStopRequest) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=f"PTZ durdurma hatası: {exc}") from exc
 
 
+@app.post("/api/tray/notify-hidden")
+def tray_notify_hidden() -> dict[str, bool]:
+    """Show a one-time Windows tray balloon when the desktop window hides to tray."""
+    import tray_icon
+
+    return {"notified": tray_icon.notify_hidden_to_tray()}
+
+
+@app.post("/api/server/shutdown")
+def request_server_shutdown() -> dict[str, bool]:
+    """Trigger graceful backend shutdown (used by tray / management)."""
+    server_control.trigger_shutdown(delay=0.1)
+    return {"ok": True}
+
+
+def _ensure_stdio() -> None:
+    """Guard against None stdout/stderr when running under pythonw.exe."""
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")
+
+
+def main() -> int:
+    _ensure_stdio()
+
+    parser = argparse.ArgumentParser(description="CMS Camera Viewer Local Backend")
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=int(os.environ.get("CMS_BACKEND_PORT", str(server_control.DEFAULT_PORT))),
+        help="HTTP dinleme portu",
+    )
+    parser.add_argument(
+        "--no-tray",
+        action="store_true",
+        help="Windows sistem tepsisi (tray) ikonunu devre dışı bırak",
+    )
+    parser.add_argument(
+        "--wait-lock",
+        action="store_true",
+        help="Yeniden başlatmada önceki örneğin kapanmasını bekle",
+    )
+    parser.add_argument(
+        "--quiet-dup",
+        action="store_true",
+        help="Servis zaten çalışıyorsa pencere açmadan sessizce çık",
+    )
+    parser.add_argument(
+        "--tray-only",
+        action="store_true",
+        help="Pencere açmadan yalnızca tepside arka plan servisi olarak başla",
+    )
+    args = parser.parse_args()
+
+    wait_sec = 8.0 if args.wait_lock else 0.0
+    if not server_control.acquire_single_instance_lock(args.port, wait_seconds=wait_sec):
+        if (
+            not args.wait_lock
+            and not args.quiet_dup
+            and not args.tray_only
+            and not args.no_tray
+            and os.getenv("CMS_TRAY", "1") != "0"
+        ):
+            server_control.show_or_launch_desktop_app()
+        return 0
+
+    uv_cfg = uvicorn.Config(
+        app,
+        host="127.0.0.1",
+        port=args.port,
+        log_level="info",
+        log_config=None,
+        timeout_graceful_shutdown=2,
+    )
+    uv_server = uvicorn.Server(uv_cfg)
+    server_control.bind_uvicorn_server(uv_server)
+
+    tray = None
+    if (
+        sys.platform.startswith("win")
+        and not args.no_tray
+        and os.getenv("CMS_TRAY", "1") != "0"
+    ):
+        try:
+            from tray_icon import ServerTrayIcon
+
+            def _tray_status() -> dict[str, Any]:
+                try:
+                    devs = database.list_devices_with_channels()
+                    ch_count = sum(len(d.get("channels", [])) for d in devs)
+                    return {
+                        "port": args.port,
+                        "version": server_control.APP_VERSION,
+                        "device_count": len(devs),
+                        "channel_count": ch_count,
+                    }
+                except Exception:
+                    return {"port": args.port, "version": server_control.APP_VERSION}
+
+            tray = ServerTrayIcon(port=args.port, status_provider=_tray_status)
+            tray.start()
+        except Exception:
+            tray = None
+
+    try:
+        uv_server.run()
+    finally:
+        if tray is not None:
+            tray.stop()
+        server_control.release_single_instance_lock()
+    return 0
+
+
 if __name__ == "__main__":
-    port = int(os.environ.get("CMS_BACKEND_PORT", "8765"))
-    uvicorn.run(app, host="127.0.0.1", port=port, log_level="info")
+    raise SystemExit(main())

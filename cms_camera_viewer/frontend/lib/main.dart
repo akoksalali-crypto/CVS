@@ -1,11 +1,12 @@
 import 'dart:ui';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:media_kit/media_kit.dart';
 
 import 'providers/cms_providers.dart';
 import 'screens/main_cms_screen.dart';
+import 'services/window_tray_bridge.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -27,10 +28,15 @@ class CmsCameraViewerApp extends ConsumerStatefulWidget {
 
 class _CmsCameraViewerAppState extends ConsumerState<CmsCameraViewerApp> {
   late final AppLifecycleListener _lifecycleListener;
+  late final WindowTrayBridge _trayBridge;
 
   @override
   void initState() {
     super.initState();
+    _trayBridge = WindowTrayBridge(
+      onHiddenToTray: _handleHiddenToTray,
+      onRestoredFromTray: _handleRestoredFromTray,
+    );
     _lifecycleListener = AppLifecycleListener(
       onExitRequested: () async {
         await ref.read(gridStateProvider.notifier).flushPendingSave();
@@ -40,8 +46,21 @@ class _CmsCameraViewerAppState extends ConsumerState<CmsCameraViewerApp> {
     );
   }
 
+  Future<void> _handleHiddenToTray() async {
+    if (!mounted) return;
+    ref.read(windowHiddenToTrayProvider.notifier).state = true;
+    await ref.read(gridStateProvider.notifier).flushPendingSave();
+    await ref.read(apiClientProvider).notifyHiddenToTray();
+  }
+
+  void _handleRestoredFromTray() {
+    if (!mounted) return;
+    ref.read(windowHiddenToTrayProvider.notifier).state = false;
+  }
+
   @override
   void dispose() {
+    _trayBridge.dispose();
     _lifecycleListener.dispose();
     ref.read(backendManagerProvider).dispose();
     super.dispose();

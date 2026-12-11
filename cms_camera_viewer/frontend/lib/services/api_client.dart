@@ -217,6 +217,15 @@ class CmsApiClient {
     _decodeJson(resp);
   }
 
+  Future<void> notifyHiddenToTray() async {
+    try {
+      final resp = await _client
+          .post(_uri('/api/tray/notify-hidden'))
+          .timeout(const Duration(seconds: 3));
+      _decodeJson(resp);
+    } catch (_) {}
+  }
+
   Future<void> ptzMove({
     required int channelId,
     required String direction,

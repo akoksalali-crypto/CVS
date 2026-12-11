@@ -501,3 +501,6 @@ final gridStateProvider =
 });
 
 final ptzPanelVisibleProvider = StateProvider<bool>((ref) => true);
+
+/// True while the Windows desktop window is hidden to the system tray (sleep mode).
+final windowHiddenToTrayProvider = StateProvider<bool>((ref) => false);

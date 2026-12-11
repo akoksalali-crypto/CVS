@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/camera_channel.dart';
@@ -12,6 +12,11 @@ class VideoGridView extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final hiddenToTray = ref.watch(windowHiddenToTrayProvider);
+    if (hiddenToTray) {
+      return const ColoredBox(color: Color(0xFF0F1115));
+    }
+
     final grid = ref.watch(gridStateProvider);
     final notifier = ref.read(gridStateProvider.notifier);
 

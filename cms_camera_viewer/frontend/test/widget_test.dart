@@ -1,3 +1,4 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:cms_camera_viewer/models/camera_channel.dart';
@@ -106,5 +107,16 @@ void main() {
     expect(restoredNotifier.state.slots[2]?.id, 10);
     expect(restoredNotifier.state.slots[5]?.id, 20);
     expect(restoredNotifier.state.slots.containsKey(4), isFalse);
+  });
+
+  test('windowHiddenToTrayProvider toggles sleep mode state', () {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+
+    expect(container.read(windowHiddenToTrayProvider), isFalse);
+    container.read(windowHiddenToTrayProvider.notifier).state = true;
+    expect(container.read(windowHiddenToTrayProvider), isTrue);
+    container.read(windowHiddenToTrayProvider.notifier).state = false;
+    expect(container.read(windowHiddenToTrayProvider), isFalse);
   });
 }
